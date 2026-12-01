@@ -11,9 +11,10 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
+  Image,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -32,11 +33,15 @@ import { useCategoriesStore } from '../src/features/categories/categoriesStore';
 import { useLedgerStore } from '../src/features/ledger/ledgerStore';
 import type { TransactionKind } from '../src/features/ledger/ledgerStore';
 import { useSettingsStore } from '../src/features/settings/settingsStore';
+import { pickPhoto } from '../src/integrations/photoPicker';
+import type { PickSource } from '../src/integrations/photoPicker';
 import { BottomSheet } from '../src/ui/bottomSheet';
 import { Calendar } from '../src/ui/calendar';
 import { CategoryPicker } from '../src/ui/categoryPicker';
 import { PressScale } from '../src/ui/pressScale';
 import { RecordSuccessEffect } from '../src/ui/recordSuccessEffect';
+import { Segmented } from '../src/ui/segmented';
+import type { SegmentOption } from '../src/ui/segmented';
 import { RADIUS, useTheme } from '../src/ui/theme';
 
 const KINDS = [
@@ -44,6 +49,11 @@ const KINDS = [
   ['income', '收入'],
   ['transfer', '转账'],
 ] as const;
+
+const KIND_OPTIONS: SegmentOption<TransactionKind>[] = KINDS.map(([key, label]) => ({
+  key,
+  label,
+}));
 
 export default function Add() {
   const theme = useTheme();
@@ -69,6 +79,8 @@ export default function Add() {
   });
   const [showCalendar, setShowCalendar] = useState(false);
   const [note, setNote] = useState('');
+  /** 附图 uri：空串表示没附图。真正落库的是这一列，不是文件副本。 */
+  const [photoUri, setPhotoUri] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -103,6 +115,30 @@ export default function Add() {
   const calMonth = calendarDate.getMonth() + 1;
   /** 原型写「11月17日 周一」：记账时日期是「这笔账算哪天」，用相对词会说不清。 */
   const dayText = absoluteDayLabel(occurredAt);
+
+  /** 相机 / 相册取图。取不到就给出可执行的原因，不做静默失败。 */
+  const attachPhoto = async (source: PickSource) => {
+    const result = await pickPhoto(source);
+    if (result.kind === 'picked') {
+      setPhotoUri(result.uri);
+      setError('');
+      return;
+    }
+    if (result.kind === 'unavailable') {
+      Alert.alert(
+        '照片功能待启用',
+        '相机与相册的取图组件没有装进这个构建，装上之后这两个图标才能用。',
+      );
+      return;
+    }
+    if (result.kind === 'denied') {
+      Alert.alert('没有权限', source === 'camera' ? '相机权限被拒绝。' : '相册权限被拒绝。');
+      return;
+    }
+    if (result.kind === 'failed') {
+      Alert.alert('取图失败', result.message);
+    }
+  };
 
   const save = async () => {
     if (saving || playing) return;
@@ -150,6 +186,7 @@ export default function Add() {
           relatedId: null,
           occurredAt,
           note: note.trim(),
+          photoUri,
         });
       }
       setLastAccountId(accountId);
@@ -168,6 +205,8 @@ export default function Add() {
 
   return (
     <BottomSheet
+      /* 自由高度：拖到哪停哪（按速度外推）。0.93 最高、0.52 最矮，0.78 是中间软磁吸点。 */
+      snapMode="free"
       detentHeights={[0.52, 0.78, 0.93]}
       initialDetent={2}
       onClose={() => router.back()}
@@ -185,49 +224,74 @@ export default function Add() {
             <Text style={[styles.title, { color: theme.text }]}>
               {kind === 'transfer' ? '转账' : '记一笔'}
             </Text>
-            <PressScale pressedScale={0.9}
-              style={[styles.closeBtn, theme.card]}
-              hitSlop={8}
-              accessibilityLabel="关闭"
-              onPress={() => router.back()}
-            >
-              <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
-                <Path
-                  d="M3 3 L13 13 M13 3 L3 13"
-                  stroke={theme.faint}
-                  strokeWidth={2.1}
-                  strokeLinecap="round"
-                />
-              </Svg>
-            </PressScale>
+            <View style={styles.headActions}>
+              <PressScale
+                pressedScale={0.9}
+                style={[styles.iconBtn, theme.card]}
+                hitSlop={6}
+                accessibilityLabel="拍照"
+                onPress={() => void attachPhoto('camera')}
+              >
+                <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+                  <Path
+                    d="M2.4 5.6h2.2l.9-1.4h3l.9 1.4h2.2a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H2.4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1Z"
+                    stroke={theme.faint}
+                    strokeWidth={1.35}
+                    strokeLinejoin="round"
+                  />
+                  <Path
+                    d="M6.55 9.1a1.95 1.95 0 1 0 3.9 0 1.95 1.95 0 0 0-3.9 0Z"
+                    stroke={theme.faint}
+                    strokeWidth={1.35}
+                  />
+                </Svg>
+              </PressScale>
+              <PressScale
+                pressedScale={0.9}
+                style={[styles.iconBtn, theme.card]}
+                hitSlop={6}
+                accessibilityLabel="相册"
+                onPress={() => void attachPhoto('album')}
+              >
+                <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+                  <Path
+                    d="M2.3 4.6h11.4a.9.9 0 0 1 .9.9v5a.9.9 0 0 1-.9.9H2.3a.9.9 0 0 1-.9-.9v-5a.9.9 0 0 1 .9-.9Z"
+                    stroke={theme.faint}
+                    strokeWidth={1.35}
+                    strokeLinejoin="round"
+                  />
+                  <Path
+                    d="M2.2 10.9l3.2-3.1 2.3 2.2 1.8-1.7 3.4 3.2"
+                    stroke={theme.faint}
+                    strokeWidth={1.35}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <Path d="M10.2 6.4a.8.8 0 1 0 1.6 0 .8.8 0 0 0-1.6 0Z" fill={theme.faint} />
+                </Svg>
+              </PressScale>
+            </View>
           </View>
 
-          <View style={[styles.segment, { backgroundColor: theme.cardAlt.backgroundColor }]}>
-            {KINDS.map(([k, label]) => (
-              <PressScale
-                key={k}
-                style={[
-                  styles.segItem,
-                  kind === k && {
-                    backgroundImage: theme.amberGradient,
-                    backgroundColor: theme.amber,
-                  },
-                ]}
-                pressedScale={0.95}
-                onPress={() => {
-                  setKind(k);
-                  setCategoryId(null);
-                  setError('');
-                }}
-              >
-                <Text
-                  style={[styles.segText, { color: kind === k ? theme.onAmber : theme.faint }]}
-                >
-                  {label}
-                </Text>
-              </PressScale>
-            ))}
-          </View>
+          <Segmented
+            options={KIND_OPTIONS}
+            value={kind}
+            onChange={(next) => {
+              setKind(next);
+              setCategoryId(null);
+              setError('');
+            }}
+            trackStyle={[styles.segment, { backgroundColor: theme.cardAlt.backgroundColor }]}
+            itemStyle={styles.segItem}
+            textStyle={styles.segText}
+            indicatorStyle={[
+              styles.segIndicator,
+              { backgroundImage: theme.amberGradient, backgroundColor: theme.amber },
+            ]}
+            textColor={theme.faint}
+            activeTextColor={theme.onAmber}
+            haptic="light"
+          />
 
           {/* Pocket 参考：金额上方居中的小标「Amount」。 */}
           <Text style={[styles.amountLabel, { color: theme.faint }]}>金额</Text>
@@ -349,8 +413,11 @@ export default function Add() {
             </>
           )}
 
-          <Pressable
+          <PressScale
             style={[styles.fieldRow, theme.card]}
+            pressedScale={1}
+            pressedOpacity={0.8}
+            haptic="light"
             onPress={() => setShowCalendar((v) => !v)}
           >
             <Text style={[styles.fieldLbl, { color: theme.faint }]}>日期</Text>
@@ -373,7 +440,7 @@ export default function Add() {
                 strokeLinecap="round"
               />
             </Svg>
-          </Pressable>
+          </PressScale>
 
           {showCalendar && (
             <View style={styles.calWrap}>
@@ -409,6 +476,28 @@ export default function Add() {
               placeholderTextColor={theme.ghost}
             />
           </View>
+
+          {photoUri !== '' && (
+            <View style={[styles.photoRow, theme.card]}>
+              <Image source={{ uri: photoUri }} style={styles.photoThumb} />
+              <Text style={[styles.photoHint, { color: theme.muted }]}>已附图</Text>
+              <PressScale
+                pressedScale={0.9}
+                hitSlop={8}
+                accessibilityLabel="移除照片"
+                onPress={() => setPhotoUri('')}
+              >
+                <Svg width={14} height={14} viewBox="0 0 16 16" fill="none">
+                  <Path
+                    d="M4 4 L12 12 M12 4 L4 12"
+                    stroke={theme.faint}
+                    strokeWidth={1.8}
+                    strokeLinecap="round"
+                  />
+                </Svg>
+              </PressScale>
+            </View>
+          )}
 
           <Text style={[styles.label, { color: theme.faint }]}>币种</Text>
           <View style={styles.chipRow}>
@@ -452,7 +541,7 @@ export default function Add() {
           <View style={{ height: 96 }} />
         </ScrollView>
 
-        <View style={[styles.saveWrap, { paddingBottom: insets.bottom + 10 }]}>
+        <View style={[styles.saveWrap, { paddingBottom: Math.max(insets.bottom, 0) + 17 }]}>
           <PressScale
             style={[styles.saveBtn, { backgroundImage: theme.amberGradient }]}
             pressedScale={0.97}
@@ -482,7 +571,8 @@ const styles = StyleSheet.create({
   title: { fontSize: 18.4,
     includeFontPadding: false,
     lineHeight: 22.4, fontWeight: '800', letterSpacing: -0.32 },
-  closeBtn: {
+  headActions: { alignItems: 'center', gap: 6.5 },
+  iconBtn: {
     width: 30.3,
     height: 30.3,
     borderRadius: 15.2,
@@ -503,6 +593,7 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.pill,
     alignItems: 'center',
   },
+  segIndicator: { borderRadius: RADIUS.pill },
   segText: { fontSize: 9.2,
     includeFontPadding: false,
     lineHeight: 11.2, fontWeight: '800', letterSpacing: 0.4 },
@@ -586,6 +677,20 @@ const styles = StyleSheet.create({
     lineHeight: 11.8, fontWeight: '700', padding: 0 },
 
   calWrap: { marginTop: 9 },
+
+  photoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 9.7,
+    paddingVertical: 7.6,
+    borderRadius: 14.1,
+    marginTop: 4.9,
+  },
+  photoThumb: { width: 32, height: 32, borderRadius: 8.7 },
+  photoHint: { flex: 1, fontSize: 8.7,
+    includeFontPadding: false,
+    lineHeight: 10.6, fontWeight: '600' },
 
   error: { fontSize: 7.0,
     includeFontPadding: false,

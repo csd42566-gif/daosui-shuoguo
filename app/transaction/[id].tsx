@@ -11,7 +11,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Pressable,
+  Image,
   ScrollView,
   StyleSheet,
   Text,
@@ -24,6 +24,8 @@ import Svg, { Path } from 'react-native-svg';
 
 import { dayKeyOf } from '../../src/core/ledger/grouping';
 import { dayLabel } from '../../src/core/ledger/dayLabel';
+import { parseMorphSource } from '../../src/core/ui/morph';
+import { MorphIn, exitMorph } from '../../src/ui/morphIn';
 import { formatCurrencyAmount } from '../../src/core/currency';
 import { parseAmountToCents } from '../../src/core/money';
 import { useAccountsStore } from '../../src/features/accounts/accountsStore';
@@ -44,7 +46,18 @@ export default function TransactionDetail() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const params = useLocalSearchParams<Record<string, string>>();
+  const id = params.id;
+  /** 从列表面点进来时带着那一行的矩形，用来把页面从那个矩形长到整屏。 */
+  const morphSource = useMemo(() => parseMorphSource(params), [params]);
+
+  /**
+   * 所有「离开本页」的入口都走这里：有展开动画就先播收回，收干净才 pop，
+   * 否则返回会看到页面直接消失、行还没回来。
+   */
+  const goBack = () => {
+    if (!exitMorph(() => router.back())) router.back();
+  };
   const txId = Number(id);
   const { transactions, loaded: ledgerLoaded, load: loadLedger, update, remove } =
     useLedgerStore();
@@ -102,11 +115,13 @@ export default function TransactionDetail() {
 
   if (!tx) {
     return (
-      <Aurora>
-        <Text style={[styles.hint, { color: theme.muted }]}>
-          {ledgerLoaded ? '这笔账不存在（可能已删除）。' : '加载中…'}
-        </Text>
-      </Aurora>
+      <MorphIn source={morphSource} onClosed={() => router.back()}>
+        <Aurora>
+          <Text style={[styles.hint, { color: theme.muted }]}>
+            {ledgerLoaded ? '这笔账不存在（可能已删除）。' : '加载中…'}
+          </Text>
+        </Aurora>
+      </MorphIn>
     );
   }
 
@@ -219,18 +234,19 @@ export default function TransactionDetail() {
   );
 
   return (
-    <Aurora>
+    <MorphIn source={morphSource} onClosed={() => router.back()}>
+      <Aurora>
             <ScrollView
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 14 }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.navRow}>
-          <Pressable
+          <PressScale pressedScale={0.94} haptic="light"
             style={[styles.back, theme.card]}
             hitSlop={8}
             accessibilityLabel="返回"
-            onPress={() => router.back()}
+            onPress={goBack}
           >
             <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
               <Path
@@ -241,7 +257,7 @@ export default function TransactionDetail() {
                 strokeLinejoin="round"
               />
             </Svg>
-          </Pressable>
+          </PressScale>
           <Text style={[styles.navKicker, { color: theme.ghost }]}>账本 · 明细</Text>
         </View>
 
@@ -254,7 +270,7 @@ export default function TransactionDetail() {
             ) : (
               <View style={[styles.segment, { backgroundColor: theme.cardAlt.backgroundColor }]}>
                 {EDITABLE_KINDS.map((k) => (
-                  <Pressable
+                  <PressScale pressedScale={0.94} haptic="light"
                     key={k}
                     style={[
                       styles.segItem,
@@ -276,7 +292,7 @@ export default function TransactionDetail() {
                     >
                       {KIND_LABEL[k]}
                     </Text>
-                  </Pressable>
+                  </PressScale>
                 ))}
               </View>
             )}
@@ -300,7 +316,7 @@ export default function TransactionDetail() {
                   {kindCategories.map((c) => {
                     const on = editCategoryId === c.id;
                     return (
-                      <Pressable
+                      <PressScale pressedScale={0.94} haptic="light"
                         key={c.id}
                         style={[
                           styles.chip,
@@ -315,7 +331,7 @@ export default function TransactionDetail() {
                         >
                           {c.name}
                         </Text>
-                      </Pressable>
+                      </PressScale>
                     );
                   })}
                 </View>
@@ -327,7 +343,7 @@ export default function TransactionDetail() {
               {accounts.map((a) => {
                 const on = editAccountId === a.id;
                 return (
-                  <Pressable
+                  <PressScale pressedScale={0.94} haptic="light"
                     key={a.id}
                     style={[
                       styles.chip,
@@ -340,13 +356,13 @@ export default function TransactionDetail() {
                     <Text style={[styles.chipText, { color: on ? theme.onAmber : theme.muted }]}>
                       {a.name}
                     </Text>
-                  </Pressable>
+                  </PressScale>
                 );
               })}
             </View>
 
             <Text style={[styles.fieldLabel, { color: theme.sectionLabel }]}>日期</Text>
-            <Pressable
+            <PressScale pressedScale={0.94} haptic="light"
               style={[styles.fieldRow, { backgroundColor: theme.cardAlt.backgroundColor }]}
               onPress={() => setShowCalendar((v) => !v)}
             >
@@ -360,7 +376,7 @@ export default function TransactionDetail() {
                   strokeLinejoin="round"
                 />
               </Svg>
-            </Pressable>
+            </PressScale>
             {showCalendar && (
               <View style={styles.calendarWrap}>
                 <Calendar
@@ -454,8 +470,16 @@ export default function TransactionDetail() {
                 )}
               </View>
 
+              {tx.photoUri ? (
+                <Image
+                  source={{ uri: tx.photoUri }}
+                  style={[styles.photo, { backgroundColor: theme.cardAlt.backgroundColor }]}
+                  resizeMode="cover"
+                />
+              ) : null}
+
               {related && (
-                <Pressable
+                <PressScale pressedScale={0.94} haptic="light"
                   style={[
                     styles.related,
                     { backgroundColor: theme.accentSoft, borderColor: 'rgba(32,60,52,0.16)' },
@@ -474,7 +498,7 @@ export default function TransactionDetail() {
                       strokeLinejoin="round"
                     />
                   </Svg>
-                </Pressable>
+                </PressScale>
               )}
             </View>
 
@@ -498,11 +522,12 @@ export default function TransactionDetail() {
         onConfirm={() => {
           setConfirmDelete(false);
           void remove(tx.id);
-          router.back();
+          goBack();
         }}
         onCancel={() => setConfirmDelete(false)}
       />
-    </Aurora>
+      </Aurora>
+    </MorphIn>
   );
 }
 
@@ -555,6 +580,8 @@ const styles = StyleSheet.create({
   },
 
   metaBlock: { borderTopWidth: 1, marginTop: 14, paddingTop: 4 },
+  /* 附图：4:3 满宽，圆角跟卡片内其它块一致 */
+  photo: { width: '100%', aspectRatio: 4 / 3, borderRadius: 14.1, marginTop: 12 },
   metaLine: {
     flexDirection: 'row',
     alignItems: 'flex-start',

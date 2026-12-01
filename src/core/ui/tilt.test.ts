@@ -6,6 +6,7 @@ import {
   TILT_REST,
   TILT_SHADOW_SCALE,
   TILT_SHADOW_SHIFT,
+  tiltFromPage,
   tiltFromTouch,
 } from './tilt';
 
@@ -67,6 +68,35 @@ describe('tiltFromTouch', () => {
     expect(TILT_REST.rotateY).toBe(0);
     expect(TILT_REST.normX).toBe(0);
     expect(TILT_REST.normY).toBe(0);
+  });
+});
+
+describe('tiltFromPage（真机触摸唯一该走的入口）', () => {
+  const rect = { x: 56, y: 367, w: 200, h: 100 };
+
+  it('窗口坐标减去矩形原点后与 locationX 口径等价', () => {
+    expect(tiltFromPage(56 + 50, 367 + 25, rect)).toEqual(tiltFromTouch(50, 25, 200, 100));
+  });
+
+  it('矩形左上角 → norm 都是 -1，右下角 → 都是 1', () => {
+    const tl = tiltFromPage(56, 367, rect);
+    expect(tl.normX).toBeCloseTo(-1, 10);
+    expect(tl.normY).toBeCloseTo(-1, 10);
+    const br = tiltFromPage(56 + 200, 367 + 100, rect);
+    expect(br.normX).toBeCloseTo(1, 10);
+    expect(br.normY).toBeCloseTo(1, 10);
+  });
+
+  it('同一根手指不动、矩形原点因页面滚动而变，归一化结果随之正确平移', () => {
+    const before = tiltFromPage(156, 417, rect);
+    const scrolled = tiltFromPage(156, 417 - 30, { ...rect, y: rect.y - 30 });
+    expect(scrolled.normX).toBeCloseTo(before.normX, 10);
+    expect(scrolled.normY).toBeCloseTo(before.normY, 10);
+  });
+
+  it('矩形没量到（w/h 为 0）时返回复位态，避免除零', () => {
+    expect(tiltFromPage(100, 100, { x: 0, y: 0, w: 0, h: 0 })).toEqual(TILT_REST);
+    expect(tiltFromPage(100, 100, { x: 0, y: 0, w: 200, h: 0 })).toEqual(TILT_REST);
   });
 });
 

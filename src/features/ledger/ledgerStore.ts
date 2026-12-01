@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 流水 store（v2）：流水 CRUD + 按天分组 + 月统计。
  * 全部操作落 SQLite；写后调 accounts.recalc 重算余额。
  * 删除转账：双腿同删（只删一腿会让另一腿无对冲，总余额漂移——验收 4）。
@@ -27,12 +27,19 @@ export interface TransactionInput {
   /** epoch 秒。 */
   occurredAt: number;
   note: string;
+  /** 附图 uri（相机/相册），空串表示无附图。写库时缺省补空串。 */
+  photoUri?: string;
 }
 
 export interface TransactionRow extends TransactionInput {
   id: number;
   createdAt: number;
   updatedAt: number;
+}
+
+/** 撤销一笔删除所需的最小信息：被删掉的完整行（转账时为两腿）。 */
+export interface RemovedRows {
+  rows: TransactionRow[];
 }
 
 interface LedgerState {
@@ -51,6 +58,13 @@ interface LedgerState {
   }) => Promise<[number, number]>;
   update: (id: number, patch: Partial<TransactionInput>) => Promise<void>;
   remove: (id: number) => Promise<void>;
+  /**
+   * 删除并把被删的行交还给调用方，用于「撤销」。
+   * 返回 null 表示这笔已经不在了（重复点删除）。
+   */
+  removeWithUndo: (id: number) => Promise<RemovedRows | null>;
+  /** 把 removeWithUndo 交还的行原样写回，并重算余额。 */
+  restore: (removed: RemovedRows) => Promise<void>;
 }
 
 let dbPromise: Promise<FeiyuDatabase> | null = null;
@@ -74,10 +88,11 @@ export const useLedgerStore = create<LedgerState>()((set, get) => ({
     const now = Math.floor(Date.now() / 1000);
     const res = await db
       .insert(transactions)
-      .values({ ...input, createdAt: now, updatedAt: now })
+      .values({ photoUri: '', ...input, createdAt: now, updatedAt: now })
       .returning({ id: transactions.id });
     const id = res[0].id;
-    set({ transactions: [{ id, ...input, createdAt: now, updatedAt: now }, ...get().transactions] });
+    const row: TransactionRow = { photoUri: '', ...input, id, createdAt: now, updatedAt: now };
+    set({ transactions: [row, ...get().transactions] });
     await useAccountsStore.getState().recalc(db);
     return id;
   },
@@ -97,6 +112,7 @@ export const useLedgerStore = create<LedgerState>()((set, get) => ({
         relatedId: null,
         occurredAt: input.occurredAt,
         note: input.note,
+        photoUri: '',
         createdAt: now,
         updatedAt: now,
       })
@@ -113,6 +129,7 @@ export const useLedgerStore = create<LedgerState>()((set, get) => ({
         relatedId: outId,
         occurredAt: input.occurredAt,
         note: input.note,
+        photoUri: '',
         createdAt: now,
         updatedAt: now,
       })
@@ -149,6 +166,32 @@ export const useLedgerStore = create<LedgerState>()((set, get) => ({
     }
     await db.delete(transactions).where(inArray(transactions.id, [...idsToDelete]));
     set({ transactions: get().transactions.filter((t) => !idsToDelete.has(t.id)) });
+    await useAccountsStore.getState().recalc(db);
+  },
+
+  removeWithUndo: async (id) => {
+    const db = await getDb();
+    const target = get().transactions.find((t) => t.id === id);
+    if (!target) return null;
+    // 转账双腿同删，理由同 remove。
+    const idsToDelete = new Set<number>([id]);
+    if (target.kind === 'transfer' && target.relatedId != null) {
+      idsToDelete.add(target.relatedId);
+    }
+    // 撤销要「原样」写回，所以删前把完整行（含 id / createdAt / updatedAt）留在内存。
+    const rows = get().transactions.filter((t) => idsToDelete.has(t.id));
+    await db.delete(transactions).where(inArray(transactions.id, [...idsToDelete]));
+    set({ transactions: get().transactions.filter((t) => !idsToDelete.has(t.id)) });
+    await useAccountsStore.getState().recalc(db);
+    return { rows };
+  },
+
+  restore: async ({ rows }) => {
+    if (rows.length === 0) return;
+    const db = await getDb();
+    await db.insert(transactions).values(rows);
+    // 走 load 让内存顺序与库里一致（按 occurredAt / id 排序），再算余额。
+    await get().load();
     await useAccountsStore.getState().recalc(db);
   },
 }));

@@ -11,7 +11,6 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -228,8 +227,11 @@ export default function Categories() {
               <>
                 {/* 大类行不再挂「改名/删除」胶囊（原型没有）：长按整行改大类名，
                     删除入口在下方小类行之外——大类有账目时由 doRemove 拦成停用提示。 */}
-                <Pressable
+                <PressScale
                   style={styles.catTop}
+                  pressedScale={1}
+                  pressedOpacity={0.72}
+                  haptic="none"
                   delayLongPress={400}
                   onLongPress={() => {
                     setEditing(node.id);
@@ -254,7 +256,7 @@ export default function Categories() {
                   <Text style={[styles.catCount, { color: theme.ghost }]}>
                     {node.children.length > 0 ? `${node.children.length} 个小类` : '无小类'}
                   </Text>
-                </Pressable>
+                </PressScale>
 
                 {node.children.length > 0 && (
                   <View style={styles.children}>

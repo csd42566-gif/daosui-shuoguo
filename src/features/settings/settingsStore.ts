@@ -17,6 +17,7 @@ interface SettingsState extends Preferences {
   setTheme: (theme: Preferences['theme']) => void;
   setRecordSuccessAnimation: (value: Preferences['recordSuccessAnimation']) => void;
   setPageTransition: (value: Preferences['pageTransition']) => void;
+  setDetailMorph: (value: Preferences['detailMorph']) => void;
   setNumberRoll: (value: Preferences['numberRoll']) => void;
   setDisplayToggles: (patch: Partial<Preferences['displayToggles']>) => void;
   setMonthlyBudgetCents: (cents: number) => void;
@@ -28,6 +29,7 @@ function persist(state: SettingsState): SettingsState {
     theme: state.theme,
     recordSuccessAnimation: state.recordSuccessAnimation,
     pageTransition: state.pageTransition,
+    detailMorph: state.detailMorph,
     numberRoll: state.numberRoll,
     displayToggles: state.displayToggles,
     monthlyBudgetCents: state.monthlyBudgetCents,
@@ -47,6 +49,7 @@ export const useSettingsStore = create<SettingsState>()((set) => ({
   setRecordSuccessAnimation: (recordSuccessAnimation) =>
     set((s) => persist({ ...s, recordSuccessAnimation })),
   setPageTransition: (pageTransition) => set((s) => persist({ ...s, pageTransition })),
+  setDetailMorph: (detailMorph) => set((s) => persist({ ...s, detailMorph })),
   setNumberRoll: (numberRoll) => set((s) => persist({ ...s, numberRoll })),
   setDisplayToggles: (patch) =>
     set((s) => persist({ ...s, displayToggles: { ...s.displayToggles, ...patch } })),

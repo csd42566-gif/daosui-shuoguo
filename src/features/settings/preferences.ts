@@ -11,6 +11,13 @@ export type ThemeMode = 'dark' | 'light' | 'system';
 export type RecordSuccessAnimation = 'clean' | 'swift' | 'dramatic';
 export type PageTransition = 'slide' | 'shared' | 'card';
 export type NumberRoll = 'instant' | 'flip' | 'pop';
+/**
+ * 「共享元素」这一档内部还有两种展开方式：
+ * - `expand`：行直接膨胀成整页详情（一步，路由不播转场）；
+ * - `card`：行先撑成一张摘要卡，点卡头再进详情页（两步，能先扫一眼不带走页面）。
+ * 两种都留着，用户在资料页里挑。
+ */
+export type DetailMorph = 'expand' | 'card';
 
 export interface DisplayToggles {
   note: boolean;
@@ -22,6 +29,7 @@ export interface Preferences {
   theme: ThemeMode;
   recordSuccessAnimation: RecordSuccessAnimation;
   pageTransition: PageTransition;
+  detailMorph: DetailMorph;
   numberRoll: NumberRoll;
   displayToggles: DisplayToggles;
   monthlyBudgetCents: number; // 0 = 未设置
@@ -34,6 +42,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   theme: 'light',
   recordSuccessAnimation: 'swift',
   pageTransition: 'shared',
+  detailMorph: 'expand',
   numberRoll: 'pop',
   displayToggles: { note: true, account: false, category: false },
   monthlyBudgetCents: 0,

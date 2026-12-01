@@ -40,6 +40,8 @@ export const transactions = sqliteTable('transactions', {
   relatedId: integer('related_id').references((): AnySQLiteColumn => transactions.id),
   occurredAt: integer('occurred_at').notNull(), // epoch 秒（本地记账，记当天零点或时刻均可）
   note: text('note').notNull().default(''),
+  /** 附图（相机/相册取到的本地 uri）。空串表示没附图。 */
+  photoUri: text('photo_uri').notNull().default(''),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
 });

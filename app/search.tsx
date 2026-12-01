@@ -5,7 +5,7 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import Svg, { Circle, Path } from 'react-native-svg';
@@ -270,9 +270,12 @@ export default function Search() {
               .join(' · ');
             const tint = theme.tint[t.id % theme.tint.length];
             return (
-              <Pressable
+              <PressScale
                 key={t.id}
                 style={[styles.row, { borderBottomColor: theme.line }]}
+                pressedScale={1}
+                pressedOpacity={0.82}
+                haptic="light"
                 onPress={() => router.push(`/transaction/${t.id}` as never)}
               >
                 <View style={[styles.rowIcon, { backgroundColor: tint }]}>
@@ -293,7 +296,7 @@ export default function Search() {
                   )}
                 </View>
                 <Text style={[styles.rowAmount, { color: amountColor }]}>{amountText}</Text>
-              </Pressable>
+              </PressScale>
             );
           })
         )}

@@ -41,6 +41,14 @@ export interface TiltAngles {
   normY: number;
 }
 
+/** 面板在窗口坐标系里的矩形（`measureInWindow` 的返回值）。 */
+export interface TiltRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 /** 静止态（水平、无压）。 */
 export const TILT_REST: TiltAngles = {
   rotateX: 0,
@@ -86,4 +94,25 @@ export function tiltFromTouch(
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+/**
+ * 由**窗口坐标**算倾角。触摸回调必须走这个，不能走 `locationX/Y`。
+ *
+ * 为什么：RN 的 `nativeEvent.locationX/Y` 是「相对本次事件的目标元素」算的，而目标元素
+ * 是手指下面最上层的那个 View/Text。主卡里嵌着大数字、标签、月份按钮，手指从数字挪到
+ * 旁边的空白处，目标元素就换了一个，原点跟着换一个量级不同的偏移——归一化坐标在同一
+ * 根手指没怎么动的情况下跳掉一大截，读起来就是「按到中间开始抖」。同理，靠边按的时候
+ * 目标往往是个窄元素，`x / w` 早早超过 1 被夹住，手感变成「边缘是死的、按一圈没反应」。
+ *
+ * `pageX/pageY` 是窗口坐标，永远同一个参照系，与目标元素无关。
+ */
+export function tiltFromPage(
+  pageX: number,
+  pageY: number,
+  rect: TiltRect,
+  maxDeg: number = TILT_MAX_DEG,
+): TiltAngles {
+  if (rect.w <= 0 || rect.h <= 0) return TILT_REST;
+  return tiltFromTouch(pageX - rect.x, pageY - rect.y, rect.w, rect.h, maxDeg);
 }

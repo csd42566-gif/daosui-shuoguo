@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 概览页（方案 B 定稿）：米白纸面 + 琥珀实色主卡 + 分类三彩卡 + 分隔线流水 + 白 dock。
  *
  * 用户 2026-11-17 选定方案 B（`mockups/home-ref-b-final.html`）并逐轮批注定稿，
@@ -13,7 +13,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type {
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -38,6 +38,7 @@ import { dailyExpenseSeries, peakDailyCents } from '../src/core/ledger/spark';
 import { useAccountsStore } from '../src/features/accounts/accountsStore';
 import { useCategoriesStore } from '../src/features/categories/categoriesStore';
 import { useLedgerStore } from '../src/features/ledger/ledgerStore';
+import type { RemovedRows } from '../src/features/ledger/ledgerStore';
 import { useSettingsStore } from '../src/features/settings/settingsStore';
 import { useOnboardingStore } from '../src/features/onboarding/onboardingStore';
 import { Aurora } from '../src/ui/aurora';
@@ -46,16 +47,23 @@ import { TopFade } from '../src/ui/topFade';
 import { CategoryIcon } from '../src/ui/categoryIcon';
 import { BottomDock } from '../src/ui/dock';
 import { ElasticGrid, elasticGridStyle } from '../src/ui/elasticGrid';
+import { EnterRow } from '../src/ui/enterRow';
+import { buildMorphParams } from '../src/core/ui/morph';
+import { ConfirmDialog } from '../src/ui/dialog';
 import { MorphDetailHost, openMorph } from '../src/ui/morphDetail';
 import { PressScale } from '../src/ui/pressScale';
 import { PageHead } from '../src/ui/pageHead';
 import { NumberRollText } from '../src/ui/numberRoll';
 import { Sparkline } from '../src/ui/sparkline';
+import { SwipeRow } from '../src/ui/swipeRow';
+import { UndoBar } from '../src/ui/undoBar';
 import { TiltLayer, TiltPanel } from '../src/ui/tiltPanel';
 import { RADIUS, useTheme, type ThemeColors } from '../src/ui/theme';
 
 /** 曲线的统计窗口：一个月。 */
 const SPARK_DAYS = 30;
+/** 撤销条的存活时间：5 秒内可以反悔。 */
+const UNDO_MS = 5000;
 /** 原型 `.spark { flex:0 0 178px }` + svg 178×70 → 96.4×37.9dp。 */
 const SPARK_WIDTH = 96;
 const SPARK_HEIGHT = 38;
@@ -97,15 +105,60 @@ export default function Index() {
   const insets = useSafeAreaInsets();
   const { accounts, loaded: accountsLoaded, load: loadAccounts } = useAccountsStore();
   const { transactions, loaded: ledgerLoaded, load: loadLedger } = useLedgerStore();
+  const removeWithUndo = useLedgerStore((s) => s.removeWithUndo);
+  const restoreRemoved = useLedgerStore((s) => s.restore);
   const { categories, load: loadCategories } = useCategoriesStore();
   const hydrate = useSettingsStore((s) => s.hydrate);
   const numberRoll = useSettingsStore((s) => s.numberRoll);
   const toggles = useSettingsStore((s) => s.displayToggles);
   const pageTransition = useSettingsStore((s) => s.pageTransition);
+const detailMorph = useSettingsStore((s) => s.detailMorph);
   const monthlyBudgetCents = useSettingsStore((s) => s.monthlyBudgetCents);
   const { done: onboardingDone, checkDone } = useOnboardingStore();
   /** 分组展开状态：没有显式覆盖时，最新一组默认展开（不是「今天」——今天可能还没记账）。 */
   const [dayOverrides, setDayOverrides] = useState<Record<string, boolean>>({});
+  /**
+   * 待确认删除的那一笔。滑动删除是破坏性操作，滑开后只露出按钮，
+   * 点按钮先进这里做「预览 + 确认」，确认才真正落库删除。
+   */
+  const [pendingDelete, setPendingDelete] = useState<{
+    id: number;
+    title: string;
+    amount: string;
+    meta: string;
+  } | null>(null);
+  /** 删除成功后交给撤销条的信息（含被删的完整行，撤销时原样写回）。 */
+  const [undo, setUndo] = useState<{ removed: RemovedRows; message: string } | null>(null);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearUndoTimer = () => {
+    if (undoTimer.current) {
+      clearTimeout(undoTimer.current);
+      undoTimer.current = null;
+    }
+  };
+
+  /** 确认删除：落库、把被删的行交给撤销条，5 秒后自动收起。 */
+  const confirmDelete = async () => {
+    const target = pendingDelete;
+    setPendingDelete(null);
+    if (!target) return;
+    const removed = await removeWithUndo(target.id);
+    if (!removed) return;
+    clearUndoTimer();
+    setUndo({ removed, message: `已删除「${target.title}」` });
+    undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
+  };
+
+  /** 撤销：把刚才那几行原样写回，余额随之回流。 */
+  const undoDelete = async () => {
+    const current = undo;
+    clearUndoTimer();
+    setUndo(null);
+    if (current) await restoreRemoved(current.removed);
+  };
+
+  useEffect(() => () => clearUndoTimer(), []);
   const scrollRef = useRef<ScrollViewInstance>(null);
   /** 每条流水整行，共享元素形变要从「行本身」的矩形开始撑开。 */
   const rowRefs = useRef<Record<number, ViewInstance | null>>({});
@@ -364,8 +417,10 @@ export default function Index() {
           <TiltLayer depth={0.45}>
           <View style={styles.heroTop}>
             {/* 月份选择器：设计稿在主卡顶部第一行，右侧是预算徽章。 */}
-            <Pressable
+            <PressScale
               style={styles.monthPick}
+              pressedScale={0.94}
+              haptic="light"
               accessibilityLabel="按月份查看"
               hitSlop={6}
               onTouchStart={() => {
@@ -385,7 +440,7 @@ export default function Index() {
                   strokeLinejoin="round"
                 />
               </Svg>
-            </Pressable>
+            </PressScale>
             {monthlyBudgetCents > 0 && (
               <View
                 style={[
@@ -511,9 +566,11 @@ export default function Index() {
                 const ink = theme.tintInk[i % theme.tintInk.length];
                 const inkStrong = theme.tintInkStrong[i % theme.tintInkStrong.length];
                 return (
-                  <Pressable
+                  <PressScale
                     key={item.id}
                     style={[styles.triCard, { backgroundColor: theme.tint[i % theme.tint.length] }]}
+                    pressedScale={0.96}
+                    haptic="light"
                     onPress={() => router.push('/stats')}
                   >
                     <View style={styles.triIcon}>
@@ -526,7 +583,7 @@ export default function Index() {
                     <Text style={[styles.triValue, { color: inkStrong }]} numberOfLines={1}>
                       {formatCurrencyAmount(item.cents, primaryCurrency)}
                     </Text>
-                  </Pressable>
+                  </PressScale>
                 );
               })}
             </View>
@@ -545,7 +602,10 @@ export default function Index() {
           </View>
         ) : (
           <>
-            {groups.map((g, groupIndex) => {
+            {(() => {
+              /* 入场 stagger 的序号：跨分组连续计数，只前 8 行参与（见 enterRow）。 */
+              let enterIndex = 0;
+              return groups.map((g, groupIndex) => {
             /* 设计稿：所有分组默认展开，点日期头可逐组收起（收起状态记在 dayOverrides）。 */
             const expanded = dayOverrides[g.dayKey] ?? true;
             const summary = summarizeDayItems(g.items);
@@ -592,18 +652,33 @@ export default function Index() {
                     const triSlot = topCategories.findIndex(c => c.id === rootId);
                     const tintIndex = triSlot >= 0 ? triSlot : rootId % theme.tint.length;
                     return (
-                      <View
+                      <EnterRow
                         key={t.id}
+                        index={enterIndex++}
                         ref={(node) => {
                           rowRefs.current[t.id] = node;
                         }}
-                        collapsable={false}
                       >
-                      <Pressable
+                      {/* 左滑露出删除按钮；点按钮不直接删，先进确认对话框（破坏性操作要二次确认）。 */}
+                      <SwipeRow
+                        onDelete={() =>
+                          setPendingDelete({
+                            id: t.id,
+                            title: mainText,
+                            amount: amountText,
+                            meta: subtitle,
+                          })
+                        }
+                      >
+                      <PressScale
                         style={[styles.row, { borderBottomColor: theme.line }]}
+                        /* 流水行不给缩放：行本身要做共享元素形变，按下先缩一下再撑开会打架。
+                           改用压暗，反馈照样有。 */
+                        pressedScale={1}
+                        pressedOpacity={0.82}
+                        haptic="light"
                         onPress={() => {
-                          // 「共享元素」档：让被点的这一行自己撑开成详情卡（同一块面形变），
-                          // 其余两档（左右滑动 / 上滑）整页在动，直接 push 才是对的。
+                          // 非「共享元素」档（左右滑动 / 上滑）整页在动，直接 push 才对。
                           if (pageTransition !== 'shared') {
                             router.push(`/transaction/${t.id}` as never);
                             return;
@@ -619,29 +694,68 @@ export default function Index() {
                               router.push(`/transaction/${t.id}` as never);
                               return;
                             }
-                            openMorph({
-                              from: { x, y, width, height },
+                            const source = {
+                              x,
+                              y,
+                              width,
+                              height,
                               icon,
                               tint: theme.tint[tintIndex],
                               ink: theme.tintInk[tintIndex],
                               rowTitle: mainText,
                               amountText,
                               amountColor,
-                              kindLabel:
-                                t.kind === 'expense'
-                                  ? '支 出'
-                                  : t.kind === 'income'
-                                    ? '收 入'
-                                    : '转 账',
-                              lines: [
-                                { key: '日期', value: dayLabel(g.dayKey, todayKey, yesterdayKey) },
-                                { key: '账户', value: accountName(t.accountId) },
-                                ...(cat ? [{ key: '分类', value: cat.name }] : []),
-                                { key: '币种', value: t.currency },
-                                ...(t.note !== '' ? [{ key: '备注', value: t.note }] : []),
-                              ],
-                              onOpen: () => router.push(`/transaction/${t.id}` as never),
-                            });
+                            };
+                            // 「摘要卡」：行先撑成一张卡，点卡头再进详情页（不离开列表上下文）。
+                            if (detailMorph === 'card') {
+                              openMorph({
+                                from: { x, y, width, height },
+                                icon,
+                                tint: source.tint,
+                                ink: source.ink,
+                                rowTitle: mainText,
+                                amountText,
+                                amountColor,
+                                kindLabel:
+                                  t.kind === 'expense'
+                                    ? '支 出'
+                                    : t.kind === 'income'
+                                      ? '收 入'
+                                      : '转 账',
+                                lines: [
+                                  { key: '日期', value: dayLabel(g.dayKey, todayKey, yesterdayKey) },
+                                  { key: '账户', value: accountName(t.accountId) },
+                                  ...(cat ? [{ key: '分类', value: cat.name }] : []),
+                                  { key: '币种', value: t.currency },
+                                  ...(t.note !== '' ? [{ key: '备注', value: t.note }] : []),
+                                ],
+                                // 摘要卡点开后，明细页从**卡片矩形**长到整屏，衔接同一块面。
+                                onOpen: (rect) =>
+                                  router.push({
+                                    pathname: '/transaction/[id]',
+                                    params: {
+                                      id: String(t.id),
+                                      ...buildMorphParams({
+                                        ...source,
+                                        x: rect.x,
+                                        y: rect.y,
+                                        width: rect.width,
+                                        height: rect.height,
+                                      }),
+                                    },
+                                  } as never),
+                              });
+                              return;
+                            }
+                            /* 「直接膨胀」：把那一行的矩形和长相交给详情页，详情页 mount 时
+                               自己从该矩形长到整屏，路由不播转场（见 app/_layout.tsx）。 */
+                            router.push({
+                              pathname: '/transaction/[id]',
+                              params: {
+                                id: String(t.id),
+                                ...buildMorphParams(source),
+                              },
+                            } as never);
                           });
                         }}
                       >
@@ -666,13 +780,15 @@ export default function Index() {
                           )}
                         </View>
                         <Text style={[styles.rowAmount, { color: amountColor }]}>{amountText}</Text>
-                      </Pressable>
-                      </View>
+                      </PressScale>
+                      </SwipeRow>
+                      </EnterRow>
                     );
                   })}
               </CollapsibleDay>
             );
-            })}
+              });
+            })()}
           </>
         )}
       </ScrollView>
@@ -687,8 +803,33 @@ export default function Index() {
         onOverviewPress={() => scrollRef.current?.scrollTo({ y: 0, animated: true })}
       />
 
-      {/* 共享元素形变层：必须压在 dock 之上，否则卡片撑开时会被 dock 挡住底部。 */}
+      {/* 撤销条浮在 dock 之上：删完 5 秒内可以反悔，过期自动收起。 */}
+      <UndoBar
+        visible={undo !== null}
+        message={undo?.message ?? ''}
+        bottom={insets.bottom + 74}
+        onAction={() => void undoDelete()}
+      />
+
+      {/* 「摘要卡」这一套的形变层：必须压在 dock 之上，否则卡片撑开时会被 dock 挡住底部。 */}
       <MorphDetailHost topInset={insets.top} />
+
+      {/* 删除预览：把这一笔的标题、金额、日期摆出来，再让用户确认。 */}
+      <ConfirmDialog
+        visible={pendingDelete !== null}
+        title="删除这笔账？"
+        message={
+          pendingDelete
+            ? `${pendingDelete.title}　${pendingDelete.amount}${
+                pendingDelete.meta !== '' ? `\n${pendingDelete.meta}` : ''
+              }\n\n删除后 5 秒内可以撤销。`
+            : ''
+        }
+        confirmText="删除"
+        tone="danger"
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setPendingDelete(null)}
+      />
     </Aurora>
   );
 }
@@ -713,12 +854,18 @@ function CollapsibleDay({
 }) {
   return (
     <View style={styles.dayGroup}>
-      <Pressable style={styles.dayHeader} onPress={onToggle}>
+      <PressScale
+        style={styles.dayHeader}
+        pressedScale={1}
+        pressedOpacity={0.62}
+        haptic="none"
+        onPress={onToggle}
+      >
         <Text style={[styles.dayTitle, { color: highlighted ? theme.accent : theme.faint }]}>
           {title}
         </Text>
         <Text style={[styles.daySummary, { color: theme.faint }]}>{summaryText}</Text>
-      </Pressable>
+      </PressScale>
       {/* 折叠用 layout 过渡 + 进出场动画，避免手测高度在首帧为 0 时把内容压没。 */}
       <Animated.View layout={LinearTransition.duration(220)}>
         {expanded && (

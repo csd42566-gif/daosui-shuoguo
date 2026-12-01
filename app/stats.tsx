@@ -9,7 +9,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
@@ -35,6 +35,7 @@ import { TopFade } from '../src/ui/topFade';
 import { PageHead } from '../src/ui/pageHead';
 import { Sparkline } from '../src/ui/sparkline';
 import { TiltLayer, TiltPanel } from '../src/ui/tiltPanel';
+import { Segmented } from '../src/ui/segmented';
 import { PressScale } from '../src/ui/pressScale';
 import { RADIUS, useTheme } from '../src/ui/theme';
 
@@ -242,31 +243,23 @@ export default function Stats() {
           }
         />
 
-        {/* Pocket 参考：页头与主卡之间的分段控件（轨道 + 白色选中块）。 */}
+        {/* Pocket 参考：页头与主卡之间的分段控件。
+            选中块是指示器，切段时滑过去并在中途拉宽（Principle Repo 的 Stretching Pagination）。 */}
         <View style={styles.rangeRow}>
-          <View style={styles.rangeTrack}>
-            {RANGE_OPTIONS.map((opt) => {
-              const active = statRange === opt.key;
-              return (
-                <Pressable
-                  key={opt.key}
-                  style={[styles.rangeItem, active && styles.rangeItemOn]}
-                  onPress={() => setStatRange(opt.key)}
-                  accessibilityLabel={`统计范围${opt.label}`}
-                >
-                  <Text
-                    style={[
-                      styles.rangeText,
-                      { color: active ? theme.text : theme.muted },
-                      active && styles.rangeTextOn,
-                    ]}
-                  >
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <Segmented
+            options={RANGE_OPTIONS}
+            value={statRange}
+            onChange={setStatRange}
+            trackStyle={styles.rangeTrack}
+            itemStyle={styles.rangeItem}
+            textStyle={styles.rangeText}
+            activeTextStyle={styles.rangeTextOn}
+            indicatorStyle={styles.rangeIndicator}
+            textColor={theme.muted}
+            activeTextColor={theme.text}
+            pressedScale={0.94}
+            haptic="light"
+          />
         </View>
 
         {/* 主卡：随分段切换的支出汇总 + 3D 倾斜光影 */}
@@ -554,7 +547,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  rangeItemOn: { backgroundColor: '#FFFFFF' },
+  rangeIndicator: { backgroundColor: '#FFFFFF' },
   rangeText: { fontSize: 9.2,
     includeFontPadding: false,
     lineHeight: 11.2, fontWeight: '700' },

@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   related_id INTEGER REFERENCES transactions(id),
   occurred_at INTEGER NOT NULL,
   note TEXT NOT NULL DEFAULT '',
+  photo_uri TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );

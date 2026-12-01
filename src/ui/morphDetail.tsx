@@ -30,6 +30,7 @@ import {
 
 import { CategoryIcon } from './categoryIcon';
 import { RADIUS, useTheme } from './theme';
+import type { MorphRect } from '../core/ui/morph';
 import {
   DETAIL_HEAD_HEIGHT,
   DETAIL_MARGIN,
@@ -40,15 +41,12 @@ import {
   detailCardHeight,
 } from '../core/ui/cardGeometry';
 
-/** 窗口坐标系里的矩形（`measureInWindow` 的返回形状）。 */
-export interface MorphRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+/** 矩形类型只有 core 一份定义，这里 re-export，避免两处形状分叉。 */
+export type { MorphRect };
 
 const DURATION = 300;
+/** 交接淡出：让明细页先长起来再撤这一层，太短会露出列表，太长会看到两层叠影。 */
+const HANDOFF_FADE = 160;
 
 export interface MorphLine {
   key: string;
@@ -67,8 +65,8 @@ export interface MorphPayload {
   amountColor: string;
   kindLabel: string;
   lines: MorphLine[];
-  /** 点详情卡头部进入完整明细页（形变结束后才可点）。 */
-  onOpen: () => void;
+  /** 点卡片进入完整明细页（形变结束后才可点）。传入卡片当前的屏幕矩形，让明细页从卡片长开。 */
+  onOpen: (rect: MorphRect) => void;
 }
 
 /**
@@ -101,6 +99,9 @@ export function MorphDetailHost({ topInset }: { topInset: number }): React.React
   const anim = useRef(new Animated.Value(0)).current;
   /** 形变结束后才允许点卡片进入详情页，避免动画途中被点走。 */
   const [settled, setSettled] = useState(false);
+  /** 进明细页时的交接淡出：卡片先留着，等新页面自己长起来再撤，否则会闪一帧列表。 */
+  const handoff = useRef(new Animated.Value(1)).current;
+  const [handingOff, setHandingOff] = useState(false);
 
   /** 反向收回：同一进度值倒着跑，位置 / 尺寸 / 圆角同时回到那一行。 */
   const close = () => {
@@ -118,6 +119,8 @@ export function MorphDetailHost({ topInset }: { topInset: number }): React.React
   useEffect(() => onMorph((p) => {
     setPayload(p);
     setSettled(false);
+    setHandingOff(false);
+    handoff.setValue(1);
     anim.setValue(0);
     Animated.timing(anim, {
       toValue: 1,
@@ -127,7 +130,7 @@ export function MorphDetailHost({ topInset }: { topInset: number }): React.React
     }).start(({ finished }) => {
       if (finished) setSettled(true);
     });
-  }), [anim]);
+  }), [anim, handoff]);
 
   /**
    * 安卓返回键：卡片展开时应当先收回卡片，而不是直接退出 App。
@@ -152,6 +155,33 @@ export function MorphDetailHost({ topInset }: { topInset: number }): React.React
   const targetWidth = screenW - DETAIL_MARGIN * 2;
   const targetTop = topInset + DETAIL_TOP_GAP;
   const targetHeight = detailCardHeight(payload.lines.length);
+
+  /**
+   * 交接到明细页：先把明细页 push 起来（它从卡片矩形开始长），本层再淡出。
+   * 若像以前那样「先撤层再 push」，从撤层到新页面首帧之间会露出 1–2 帧的列表，
+   * 看起来像卡片闪没了。
+   */
+  const handoffToDetail = () => {
+    setHandingOff(true);
+    setSettled(false);
+    payload.onOpen({
+      x: targetLeft,
+      y: targetTop,
+      width: targetWidth,
+      height: targetHeight,
+    });
+    Animated.timing(handoff, {
+      toValue: 0,
+      duration: HANDOFF_FADE,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished) {
+        setPayload(null);
+        setHandingOff(false);
+      }
+    });
+  };
   /** 位置 / 尺寸 / 圆角都在同一个 pin 上插值——这是「同一个物体」的关键。 */
   const cardStyle = {
     left: anim.interpolate({ inputRange: [0, 1], outputRange: [payload.from.x, targetLeft] }),
@@ -168,6 +198,8 @@ export function MorphDetailHost({ topInset }: { topInset: number }): React.React
       inputRange: [0, 1],
       outputRange: [RADIUS.row, RADIUS.card],
     }),
+    /* 内边距挂在卡片上，卡片内的点击层用绝对定位铺满（绝对定位不受父级 padding 约束），
+       所以「点整张卡进明细」的命中区能盖到内边距，而不是只有内容盒可点。 */
     paddingHorizontal: anim.interpolate({ inputRange: [0, 1], outputRange: [0, DETAIL_PADDING_V] }),
     paddingVertical: anim.interpolate({ inputRange: [0, 1], outputRange: [0, DETAIL_PADDING_V] }),
   };
@@ -181,7 +213,10 @@ export function MorphDetailHost({ topInset }: { topInset: number }): React.React
   });
 
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+    <Animated.View
+      style={[StyleSheet.absoluteFill, { opacity: handoff }]}
+      pointerEvents={handingOff ? 'none' : 'box-none'}
+    >
       {/* 背景压暗 + 点它收回。容器本身 pointerEvents="box-none"，卡片区域才拦触摸。 */}
       <Animated.View
         style={[
@@ -217,16 +252,7 @@ export function MorphDetailHost({ topInset }: { topInset: number }): React.React
 
         {/* 形变后半程：详情卡的内容 */}
         <Animated.View style={[styles.detailFace, { opacity: detailOpacity }]}>
-          <Pressable
-            style={styles.detailHead}
-            disabled={!settled}
-            onPress={() => {
-              /* 进详情页前先撤掉形变层：详情页会盖住它，若不撤，返回时会看到卡片还张着。 */
-              setPayload(null);
-              payload.onOpen();
-            }}
-            accessibilityLabel="打开完整明细"
-          >
+          <View style={styles.detailHead}>
             <View style={[styles.bigIcon, { backgroundColor: payload.tint }]}>
               <CategoryIcon icon={payload.icon} size={24} color={payload.ink} />
             </View>
@@ -236,7 +262,7 @@ export function MorphDetailHost({ topInset }: { topInset: number }): React.React
                 {payload.amountText}
               </Text>
             </View>
-          </Pressable>
+          </View>
 
           {payload.lines.length > 0 && (
             <View style={[styles.metaBlock, { borderTopColor: theme.line }]}>
@@ -251,8 +277,17 @@ export function MorphDetailHost({ topInset }: { topInset: number }): React.React
             </View>
           )}
         </Animated.View>
+
+        {/* 整张卡都是「进明细」的命中区（含内边距）；形变没结束前不响应。
+            绝对定位铺满，所以不受卡片 padding 影响，也不会漏掉边上一圈。 */}
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          disabled={!settled}
+          onPress={handoffToDetail}
+          accessibilityLabel="打开完整明细"
+        />
       </Animated.View>
-    </View>
+    </Animated.View>
   );
 }
 

@@ -7,8 +7,9 @@
  */
 
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
+import { PressScale } from './pressScale';
 import { RADIUS, useTheme } from './theme';
 
 const WEEKDAY_LABELS = ['一', '二', '三', '四', '五', '六', '日'];
@@ -60,15 +61,15 @@ export function Calendar({
   return (
     <View style={[styles.card, theme.card]}>
       <View style={styles.header}>
-        <Pressable style={styles.nav} onPress={onPrevMonth} accessibilityLabel="上月">
+        <PressScale pressedScale={0.9} haptic="light" style={styles.nav} onPress={onPrevMonth} accessibilityLabel="上月">
           <Text style={[styles.navText, { color: theme.accent }]}>‹</Text>
-        </Pressable>
+        </PressScale>
         <Text style={[styles.title, { color: theme.text }]}>
           {year}年{month}月
         </Text>
-        <Pressable style={styles.nav} onPress={onNextMonth} accessibilityLabel="下月">
+        <PressScale pressedScale={0.9} haptic="light" style={styles.nav} onPress={onNextMonth} accessibilityLabel="下月">
           <Text style={[styles.navText, { color: theme.accent }]}>›</Text>
-        </Pressable>
+        </PressScale>
       </View>
       <View style={styles.weekRow}>
         {WEEKDAY_LABELS.map((w) => (
@@ -87,7 +88,7 @@ export function Calendar({
           const isFuture = !allowFuture && cell.epoch > todayStart;
           return (
             <View key={cell.key} style={styles.cellOuter}>
-              <Pressable
+              <PressScale pressedScale={0.9} haptic="light"
                 style={[
                   styles.cell,
                   isSelected && {
@@ -117,7 +118,7 @@ export function Calendar({
                 >
                   {cell.day}
                 </Text>
-              </Pressable>
+              </PressScale>
             </View>
           );
         })}

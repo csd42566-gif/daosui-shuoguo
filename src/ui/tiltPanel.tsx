@@ -1,32 +1,32 @@
 /**
- * 3D 倾斜面板（第四版：方向修正 + 按压渐入 + 材质三笔）。
+ * 3D 倾斜面板（第五版：坐标参照系修正 + 触摸范围外扩）。
  *
- * 上一版读数看着都对（倾角 9°、梯形 2.5%、地影位移都量到了），但手感仍被判「不行」。
- * 三个真问题都在这一版修掉：
+ * 第四版读数看着都对（倾角 9°、梯形 2.5%、地影位移都量到了），但上手仍判「不行」，
+ * 而且症状很具体：**边缘按不到、按不了一整圈；按到中间会抖**。根因不是参数，是坐标系：
  *
- * 1. **俯仰方向反了**。CSS / RN 的 `rotateX(正)` 把下边拉向观察者（顶边后仰），所以
- *    「按住顶边、顶边沉下去」必须写 `rotateX = -ny * maxDeg`。上一版是正号：按顶边时
- *    顶边朝观察者抬起来，而同一时刻地影却在往上跑（按下边时影子往上）——两个方向互相
- *    打架，观感就是「卡片被手指顶起来」，不是「按下去」。Kinetik 原文也是 `-y`。
- * 2. **按下即满倾**。上一版 touch down 那一帧倾角就直接是 9°，读作「卡片突然歪了」。
- *    这一版把倾角乘上 `press`（0→1 的快弹簧，约 100ms 到位），按下是「压进去」的过程，
- *    按住拖动时 press≈1，仍然与手指 1:1。
- * 3. **视差与浮起不同步**。内容层原来只听 nx/ny，按下瞬间就跳开；现在也乘 press，
- *    跟卡片一起浮起来，层次才是一个整体。
+ * 1. **`locationX/Y` 不能用来算归一化**。它是「相对本次事件的目标元素」的坐标，而目标
+ *    元素是手指底下最上层的那个 View/Text。主卡里嵌着大数字、标签、月份按钮，手指从
+ *    数字挪到旁边空白，目标元素换一个、原点换一个，`x / w` 在手指几乎没动时跳一大截
+ *    → 手感是「抖」。靠边时目标往往是个窄元素，比值早早超过 1 被夹住 → 手感是「边缘
+ *    是死的」。这一版改用 `pageX/pageY` + `measureInWindow` 的卡片矩形（`tiltFromPage`），
+ *    参照系恒定，与目标元素无关。
+ * 2. **命中区要外扩**。卡片倾到底时靠观察者那一侧的边在屏幕上移出布局盒约 18dp，而 RN
+ *    的命中测试只认布局盒，按看得见的边事件根本不到。外层用「负 margin + 同量 padding」
+ *    把可触摸范围撑大 22dp / 10dp，页面布局不变。
+ * 3. **俯仰方向**：`rotateX(正)` 是顶边后仰（下边朝观察者），所以「按哪沉哪」必须
+ *    `rotateX = -ny * maxDeg`。写正号时卡片被读成「被手指顶起来」。
+ * 4. **按下即满倾**：倾角乘 `press`（0→1 的快弹簧，约 120ms），按下是「压进去」的过程；
+ *    按住拖动时 press≈1，仍然与手指 1:1 无插值。
  *
  * 材质两笔（都不跟随手指，属于「表面」而不是「光效」）：
  * - `SHEEN`：168° 微渐变，顶部受光到底部背光，跟着卡片一起转；
  * - `BEVEL`：一圈 inset 描边（上亮下暗）当倒角，纯色卡缺的就是这条厚度。
  *
- * 曾经加过一层「左上角径向受光」的柔光斑，会连同卡片一起转，但静止时就是一块四边
- * 不靠的白，读作「卡上糊了一块」——那正是上一轮被否掉的观感，所以删掉了。
+ * 曾经加过扫光带与「左上角径向受光」柔光斑，静止时就是一块四边不靠的白，读作
+ * 「卡上糊了一块」——那正是被否掉的观感，已删。
  *
- * 触摸挂在**不参与变换的外层 View** 上：挂在内层卡片会导致 `locationX/Y` 是变换后的
- * 局部坐标，形成「倾角变 → 坐标变 → 倾角再变」的反馈环。
- *
- * 不引入新依赖：项目没有 react-native-gesture-handler，用 View 的
- * onTouchStart/Move/End 就够（不抢手势，ScrollView 照常滚 —— 纵向拖动时 ScrollView
- * 接管，会走 onTouchCancel 把卡片弹回，这与 Kinetik 的行为一致）。
+ * 不引入新依赖：用 View 的 onTouchStart/Move/End（不抢手势，ScrollView 照常滚——纵向
+ * 拖动时 ScrollView 接管，走 onTouchCancel 把卡片弹回，与 Kinetik 行为一致）。
  *
  * 约束：**不能包住已经有形变的容器**。形变层自己在插值 left/top/width/height，
  * 再叠一个 rotate 会让子元素坐标系跑偏。
@@ -38,6 +38,7 @@ import type {
   GestureResponderEvent,
   LayoutChangeEvent,
   StyleProp,
+  ViewInstance,
   ViewStyle,
 } from 'react-native';
 import Animated, {
@@ -55,16 +56,18 @@ import {
   TILT_REST,
   TILT_SHADOW_SCALE,
   TILT_SHADOW_SHIFT,
-  tiltFromTouch,
+  tiltFromPage,
+  type TiltRect,
 } from '../core/ui/tilt';
 import { fireHaptic } from './pressScale';
 import { RADIUS } from './theme';
 
 /**
- * 按下：ω = √(900/0.6) ≈ 38.7、ζ = 30 / (2√540) ≈ 0.65，3τ ≈ 120ms。
+ * 按下：ω = √(1400/0.5) ≈ 52.9、ζ = 34 / (2√700) ≈ 0.64，3τ ≈ 78ms。
  * 这一档只负责「压进去」这一下，不能慢——慢了就是上一版被判「不跟手」的原因。
+ * 倾角要乘 press 渐入（按住拖动不抖），所以 press 越快，真正开始倾斜的时机越早。
  */
-const PRESS_SPRING = { damping: 30, stiffness: 900, mass: 0.6 };
+const PRESS_SPRING = { damping: 34, stiffness: 1400, mass: 0.5 };
 /**
  * 复位：ζ = 13 / (2√190) ≈ 0.47，回弹明显。
  * 用户要的「Spring 阻尼弹性复位」就靠这一档——一档到底的 0.86 只是慢慢停住，没有弹性。
@@ -86,6 +89,27 @@ const SHEEN =
 const BEVEL =
   'inset 0 1px 0 rgba(255,255,255,0.20), inset 0 -1px 0 rgba(0,0,0,0.22), ' +
   'inset 1px 0 0 rgba(255,255,255,0.06), inset -1px 0 0 rgba(0,0,0,0.13)';
+
+/**
+ * 命中区外扩容（dp）。
+ *
+ * 卡片倾到 9° 时，靠观察者那一侧的边在屏幕上会移出布局盒约 `h/2 * sin(9°)` ≈ 18dp
+ * （379×227 的卡实测 60px / 3.5 ≈ 17dp），而 RN 的命中测试只认布局盒、不认视觉溢出。
+ * 于是「按到看得见的边」时手指其实已经在盒子外面，事件根本不到——表现为「边缘按不到、
+ * 按不了一整圈」。外扩用「负 margin + 同量 padding」抵消，页面里的位置和尺寸都不变，
+ * 只有可触摸范围变大。
+ *
+ * **为什么只往左右和下扩，不往上扩**：上方的兄弟节点（洞察页的分段控件就在卡片正上方
+ * 11px 处）会被这块外扩区盖住——外扩层在树里排在后面，安卓命中测试先给它，
+ * 于是分段控件整条按不动。而往上其实不需要：按顶边时 `rotateX` 为正，顶边往后仰、
+ * 投影向内收，视觉边始终在盒子里面；只有顶边朝观察者来时才会向上溢出，
+ * 而那种情况发生在按底边（手指在底部），用户不会同时去点顶边。
+ */
+const HIT_PAD_TOP = 0;
+const HIT_PAD_BOTTOM = 22;
+const HIT_PAD_X = 10;
+
+const EMPTY_RECT: TiltRect = { x: 0, y: 0, w: 0, h: 0 };
 
 /** 视差上下文：只有归一化触点 + 压入量，depth 由每一层自己给。 */
 type TiltContextValue = {
@@ -179,14 +203,26 @@ export function TiltPanel({
   const nx = useSharedValue(TILT_REST.normX);
   const ny = useSharedValue(TILT_REST.normY);
   const press = useSharedValue(0);
-  /** 面板尺寸只在 layout 时更新，触摸回调里读它算归一化坐标。 */
-  const size = useRef({ w: 0, h: 0 });
+  /** 卡片本体（布局盒，不含触摸外扩），量一次窗口矩形供 `pageX/Y` 归一化。 */
+  const cardRef = useRef<ViewInstance | null>(null);
+  const rect = useRef<TiltRect>(EMPTY_RECT);
 
-  const apply = useCallback(
-    (x: number, y: number) => {
-      const { w, h } = size.current;
-      if (w <= 0 || h <= 0) return;
-      const a = tiltFromTouch(x, y, w, h, maxDeg);
+  const measure = useCallback((after?: () => void) => {
+    const node = cardRef.current;
+    if (!node) {
+      after?.();
+      return;
+    }
+    node.measureInWindow((x, y, w, h) => {
+      rect.current = { x, y, w, h };
+      after?.();
+    });
+  }, []);
+
+  const applyAt = useCallback(
+    (pageX: number, pageY: number) => {
+      if (rect.current.w <= 0 || rect.current.h <= 0) return;
+      const a = tiltFromPage(pageX, pageY, rect.current, maxDeg);
       /* 直接赋值，零插值：手指移动多少就倾多少。
          曾经加过一档快弹簧（stiffness 420），实测读起来是「面板滞后于手指」，
          而「跟手」正是这个效果唯一不能丢的东西。按下那一下的渐入由 press 承担。 */
@@ -237,10 +273,13 @@ export function TiltPanel({
 
   const handleStart = (e: GestureResponderEvent) => {
     if (enabled) {
-      const { locationX, locationY } = e.nativeEvent;
+      const { pageX, pageY } = e.nativeEvent;
+      /* 先用缓存矩形立刻生效（多数情况已 warm），再重新量一次修正滚动或布局位移。
+         量是异步的，所以回调里再 apply 一次同一坐标，避免第一次按在旧位置上。 */
+      applyAt(pageX, pageY);
+      measure(() => applyAt(pageX, pageY));
       /* 先把坐标定好再拉 press：倾角乘了 press，所以第一帧是从 0 压进来，
          不会出现「按下瞬间卡片整块歪掉」。 */
-      apply(locationX, locationY);
       press.value = withSpring(1, PRESS_SPRING);
       /* 轻震一次：视觉之外唯一能把「按到了实体」讲清的信道。 */
       fireHaptic('light');
@@ -250,8 +289,8 @@ export function TiltPanel({
 
   const handleMove = (e: GestureResponderEvent) => {
     if (enabled) {
-      const { locationX, locationY } = e.nativeEvent;
-      apply(locationX, locationY);
+      const { pageX, pageY } = e.nativeEvent;
+      applyAt(pageX, pageY);
     }
     outerMove?.(e);
   };
@@ -268,47 +307,56 @@ export function TiltPanel({
 
   return (
     <View
-      style={style}
-      /* 安卓会把只有布局作用的 View 合并掉，合掉后 measure/location 就不可靠。 */
+      /* 触摸承载体：只负责命中与外扩，不参与变换、不参与布局。 */
+      style={styles.hit}
       collapsable={false}
-      onLayout={(e) => {
-        const { width, height } = e.nativeEvent.layout;
-        size.current = { w: width, h: height };
-        outerLayout?.(e);
-      }}
       onTouchStart={handleStart}
       onTouchMove={handleMove}
       onTouchEnd={handleEnd}
       onTouchCancel={handleCancel}
     >
-      {/*
-        地影层：与卡片等大，静息时完全被卡片盖住，只有漂移出去的那一侧露出来。
-        外扩会在静止状态沿卡片留一圈深色描边（实测 8 万像素）。
-      */}
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.shadow,
-          {
-            borderRadius: radius,
-            backgroundColor: shadowColor,
-            boxShadow: '0 16px 32px rgba(32,60,52,0.26)',
-          },
-          shadowAnim,
-        ]}
-      />
+      <View
+        ref={cardRef}
+        /* 安卓会把只有布局作用的 View 合并掉，合掉后 measureInWindow 拿不到矩形。 */
+        collapsable={false}
+        style={style}
+        onLayout={(e) => {
+          measure();
+          outerLayout?.(e);
+        }}
+      >
+        {/*
+          地影层：与卡片等大，静息时完全被卡片盖住，只有漂移出去的那一侧露出来。
+          外扩会在静止状态沿卡片留一圈深色描边（实测 8 万像素）。
+        */}
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.shadow,
+            {
+              borderRadius: radius,
+              backgroundColor: shadowColor,
+              boxShadow: '0 16px 32px rgba(32,60,52,0.26)',
+            },
+            shadowAnim,
+          ]}
+        />
 
-      <Animated.View style={[styles.card, { borderRadius: radius }, cardStyle, cardAnim]}>
-        <TiltContext.Provider value={ctx}>{children}</TiltContext.Provider>
+        <Animated.View style={[styles.card, { borderRadius: radius }, cardStyle, cardAnim]}>
+          <TiltContext.Provider value={ctx}>{children}</TiltContext.Provider>
 
-        {/* 材质一：顶部受光到底部背光的微渐变，跟着卡片一起转，所以看起来像长在表面上。 */}
-        <View pointerEvents="none" style={[styles.layer, { borderRadius: radius }]}>
-          <View style={[styles.fill, { backgroundImage: SHEEN }]} />
-        </View>
+          {/* 材质一：顶部受光到底部背光的微渐变，跟着卡片一起转，所以看起来像长在表面上。 */}
+          <View pointerEvents="none" style={[styles.layer, { borderRadius: radius }]}>
+            <View style={[styles.fill, { backgroundImage: SHEEN }]} />
+          </View>
 
-        {/* 材质三：一圈内描边倒角（上亮下暗），给纯色卡一条「切出来的边」。 */}
-        <View pointerEvents="none" style={[styles.bevel, { borderRadius: radius, boxShadow: BEVEL }]} />
-      </Animated.View>
+          {/* 材质三：一圈内描边倒角（上亮下暗），给纯色卡一条「切出来的边」。 */}
+          <View
+            pointerEvents="none"
+            style={[styles.bevel, { borderRadius: radius, boxShadow: BEVEL }]}
+          />
+        </Animated.View>
+      </View>
     </View>
   );
 }
@@ -320,6 +368,18 @@ function clampUnit(v: number): number {
 }
 
 const styles = StyleSheet.create({
+  /**
+   * 触摸外扩：负 margin 把盒子撑大，同量 padding 把卡片推回原位，
+   * 所以页面里的位置与尺寸都不变，只有可触摸范围变大。
+   */
+  hit: {
+    marginTop: -HIT_PAD_TOP,
+    marginBottom: -HIT_PAD_BOTTOM,
+    marginHorizontal: -HIT_PAD_X,
+    paddingTop: HIT_PAD_TOP,
+    paddingBottom: HIT_PAD_BOTTOM,
+    paddingHorizontal: HIT_PAD_X,
+  },
   shadow: {
     position: 'absolute',
     left: 0,

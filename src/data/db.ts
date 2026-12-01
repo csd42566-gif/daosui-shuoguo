@@ -53,6 +53,11 @@ async function doOpen(): Promise<FeiyuDatabase> {
 const COLUMN_MIGRATIONS: { table: string; column: string; ddl: string }[] = [
   { table: 'goals', column: 'due_at', ddl: 'ALTER TABLE goals ADD COLUMN due_at INTEGER NOT NULL DEFAULT 0' },
   { table: 'goals', column: 'note', ddl: "ALTER TABLE goals ADD COLUMN note TEXT NOT NULL DEFAULT ''" },
+  {
+    table: 'transactions',
+    column: 'photo_uri',
+    ddl: "ALTER TABLE transactions ADD COLUMN photo_uri TEXT NOT NULL DEFAULT ''",
+  },
 ];
 
 async function applyColumnMigrations(sqlite: SQLite.SQLiteDatabase): Promise<void> {

@@ -1,12 +1,18 @@
 import {
   SHEET_DISMISS_GAP,
+  SHEET_EDGE_MAGNET,
+  SHEET_GRAB_GROW,
+  SHEET_GRAB_WIDTH,
   SHEET_PROJECTION,
   SHEET_RUBBER_COEFFICIENT,
+  SHEET_SOFT_MAGNET,
   SHEET_STRETCH_MAX,
   clampWithRubber,
   detentOffsets,
+  grabWidth,
   nearestDetentIndex,
   projectOffset,
+  resolveFreeRelease,
   resolveSheetRelease,
   rubberBand,
   sheetStretch,
@@ -153,6 +159,79 @@ describe('resolveSheetRelease', () => {
   });
 });
 
+describe('resolveFreeRelease（自由高度：不吸固定档，停在拖到的地方）', () => {
+  const minOffset = 0;
+  const maxOffset = 300;
+
+  it('慢拖之后松手就停在原地，不会被拽到最近的档', () => {
+    expect(resolveFreeRelease(200, 0, minOffset, maxOffset)).toEqual({ kind: 'free', offset: 200 });
+  });
+
+  it('速度参与落点：往外推，而不是被按住', () => {
+    /* 100 + 1000×0.14 = 240，仍在范围内，于是连续停在 240。 */
+    expect(resolveFreeRelease(100, 1000, minOffset, maxOffset)).toEqual({ kind: 'free', offset: 240 });
+  });
+
+  it('向上甩越过顶部时夹在最高档，不穿出屏幕', () => {
+    expect(resolveFreeRelease(200, -2000, minOffset, maxOffset)).toEqual({ kind: 'free', offset: 0 });
+  });
+
+  it('向下甩越过最矮档 + 间隙就关闭', () => {
+    expect(resolveFreeRelease(300, 2000, minOffset, maxOffset)).toEqual({ kind: 'dismiss' });
+  });
+
+  it('拖过最矮档但没到关闭间隙时，吸回最矮档', () => {
+    expect(resolveFreeRelease(320, 0, minOffset, maxOffset)).toEqual({ kind: 'free', offset: 300 });
+  });
+
+  it('端点磁吸：差 8dp 到最矮档就直接吸上去', () => {
+    expect(resolveFreeRelease(292, 0, minOffset, maxOffset)).toEqual({ kind: 'free', offset: 300 });
+    expect(resolveFreeRelease(6, 0, minOffset, maxOffset)).toEqual({ kind: 'free', offset: 0 });
+  });
+
+  it('磁吸范围之外保持连续值（不是固定的三档）', () => {
+    for (const at of [40, 120, 180, 240]) {
+      expect(resolveFreeRelease(at, 0, minOffset, maxOffset)).toEqual({ kind: 'free', offset: at });
+    }
+  });
+
+  it('上下界传反了也不会算错', () => {
+    expect(resolveFreeRelease(100, 0, maxOffset, minOffset)).toEqual({ kind: 'free', offset: 100 });
+  });
+
+  describe('软磁吸（中间档位只咬合、不强制归位）', () => {
+    const magnets = [150];
+
+    it('离磁吸点 4dp 以内吸过去', () => {
+      expect(resolveFreeRelease(154, 0, minOffset, maxOffset, SHEET_DISMISS_GAP, SHEET_EDGE_MAGNET, magnets))
+        .toEqual({ kind: 'free', offset: 150 });
+    });
+
+    it('离磁吸点超过半径就停在原处', () => {
+      expect(resolveFreeRelease(160, 0, minOffset, maxOffset, SHEET_DISMISS_GAP, SHEET_EDGE_MAGNET, magnets))
+        .toEqual({ kind: 'free', offset: 160 });
+    });
+
+    it('软磁吸半径必须小于端点磁吸半径，否则中间会粘手', () => {
+      expect(SHEET_SOFT_MAGNET).toBeLessThan(SHEET_EDGE_MAGNET);
+    });
+
+    it('贴着端点的磁吸点被忽略，避免和端点抢', () => {
+      const nearEdge = [8, 150];
+      expect(resolveFreeRelease(20, 0, minOffset, maxOffset, SHEET_DISMISS_GAP, SHEET_EDGE_MAGNET, nearEdge))
+        .toEqual({ kind: 'free', offset: 20 });
+    });
+
+    it('多个磁吸点取最近的那个', () => {
+      const many = [100, 150, 220];
+      expect(resolveFreeRelease(147, 0, minOffset, maxOffset, SHEET_DISMISS_GAP, SHEET_EDGE_MAGNET, many))
+        .toEqual({ kind: 'free', offset: 150 });
+      expect(resolveFreeRelease(103, 0, minOffset, maxOffset, SHEET_DISMISS_GAP, SHEET_EDGE_MAGNET, many))
+        .toEqual({ kind: 'free', offset: 100 });
+    });
+  });
+});
+
 describe('sheetStretch', () => {
   it('没有越界时不变形', () => {
     expect(sheetStretch(0, 0)).toBe(1);
@@ -180,5 +259,34 @@ describe('参数口径', () => {
   it('关闭间隙 56dp，拉伸上限 3.5%', () => {
     expect(SHEET_DISMISS_GAP).toBe(56);
     expect(SHEET_STRETCH_MAX).toBeCloseTo(0.035, 6);
+  });
+
+  it('自由吸附的端点磁吸 12dp——大约一根手指宽，够抓也能分辨', () => {
+    expect(SHEET_EDGE_MAGNET).toBe(12);
+  });
+});
+
+describe('grabWidth（把手抓握态）', () => {
+  it('不抓是静止宽度', () => {
+    expect(grabWidth(0)).toBe(SHEET_GRAB_WIDTH);
+  });
+
+  it('抓满长出 SHEET_GRAB_GROW', () => {
+    expect(grabWidth(1)).toBe(SHEET_GRAB_WIDTH + SHEET_GRAB_GROW);
+  });
+
+  it('中间值线性插值', () => {
+    expect(grabWidth(0.5)).toBeCloseTo(SHEET_GRAB_WIDTH + SHEET_GRAB_GROW / 2, 6);
+  });
+
+  it('超界夹到 0～1，不会把把手拉成一条长线', () => {
+    expect(grabWidth(-3)).toBe(SHEET_GRAB_WIDTH);
+    expect(grabWidth(9)).toBe(SHEET_GRAB_WIDTH + SHEET_GRAB_GROW);
+  });
+
+  it('口径：静止 39dp、抓握 +17dp，总长不超过面板宽度的五分之一', () => {
+    expect(SHEET_GRAB_WIDTH).toBe(39);
+    expect(SHEET_GRAB_GROW).toBe(17);
+    expect(grabWidth(1)).toBeLessThan(379 / 5);
   });
 });

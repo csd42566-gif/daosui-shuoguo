@@ -11,7 +11,7 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 
@@ -195,14 +195,16 @@ export default function Goals() {
                   ? '已经攒够了'
                   : `还差 ${formatCurrencyAmount(featured.targetCents - featured.savedCents, featured.currency)}`}
               </Text>
-              <Pressable
+              <PressScale
                 style={styles.heroAction}
+                pressedScale={0.94}
+                haptic="light"
                 onPress={() => (editing === featured.id ? setEditing(null) : startEdit(featured))}
               >
                 <Text style={[styles.heroActionText, { color: theme.heroMuted }]}>
                   {editing === featured.id ? '收起' : '改已存 ›'}
                 </Text>
-              </Pressable>
+              </PressScale>
             </View>
 
             {editing === featured.id && (

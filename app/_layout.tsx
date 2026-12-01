@@ -36,9 +36,19 @@ const DETAIL_ANIMATION: Record<PageTransition, StackAnimationTypes> = {
   shared: 'none',
 };
 
+/**
+ * 四个 dock tab 之间是「同一层里换内容」，不是「往下钻」。
+ * 所以不论用户选的转场档位是什么，tab 一律淡入——侧滑会读成「进入了新的一页」，
+ * 用户看到的是同一块屏幕在换内容。二级页（搜索/账户/分类/明细）仍按档位走。
+ */
+const TAB_ANIMATION: StackAnimationTypes = 'fade';
+const TAB_ANIMATION_MS = 200;
+
 export default function Layout() {
   const themeMode = useSettingsStore((s) => s.theme);
   const pageTransition = useSettingsStore((s) => s.pageTransition);
+  /** 「共享元素」档下，两套展开（行的直接膨胀 / 摘要卡二段）都由页面自己长大。 */
+  const morph = pageTransition === 'shared';
   const systemScheme = useColorScheme();
   const palette = useTheme();
 
@@ -53,7 +63,10 @@ export default function Layout() {
             contentStyle: { backgroundColor: palette.bg },
           }}
         >
-          <Stack.Screen name="index" options={{ headerShown: false }} />
+          <Stack.Screen
+            name="index"
+            options={{ headerShown: false, animation: TAB_ANIMATION, animationDuration: TAB_ANIMATION_MS }}
+          />
           <Stack.Screen name="onboarding" options={{ headerShown: false }} />
           {/*
             记一笔是一条贴在底部、可以拖着换档的面板（src/ui/bottomSheet.tsx）。
@@ -69,15 +82,35 @@ export default function Layout() {
               contentStyle: { backgroundColor: 'transparent' },
             }}
           />
-          <Stack.Screen name="stats" options={{ headerShown: false }} />
-          <Stack.Screen name="goals" options={{ headerShown: false }} />
+          <Stack.Screen
+            name="stats"
+            options={{ headerShown: false, animation: TAB_ANIMATION, animationDuration: TAB_ANIMATION_MS }}
+          />
+          <Stack.Screen
+            name="goals"
+            options={{ headerShown: false, animation: TAB_ANIMATION, animationDuration: TAB_ANIMATION_MS }}
+          />
           <Stack.Screen name="search" options={{ headerShown: false }} />
           <Stack.Screen name="accounts" options={{ headerShown: false }} />
           <Stack.Screen name="categories" options={{ headerShown: false }} />
-          <Stack.Screen name="settings" options={{ headerShown: false }} />
+          <Stack.Screen
+            name="settings"
+            options={{ headerShown: false, animation: TAB_ANIMATION, animationDuration: TAB_ANIMATION_MS }}
+          />
           <Stack.Screen
             name="transaction/[id]"
-            options={{ headerShown: false, animation: DETAIL_ANIMATION[pageTransition] }}
+            options={{
+              headerShown: false,
+              animation: morph ? 'none' : DETAIL_ANIMATION[pageTransition],
+              /* 两套形变（行的直接膨胀 / 摘要卡的二段展开）都由页面自己播（src/ui/morphIn.tsx）：
+                 路由必须无动画 + 透明弹层，否则会先闪一下不透明底再长大，就是用户说的「白屏」。 */
+              ...(morph
+                ? {
+                    presentation: 'transparentModal' as const,
+                    contentStyle: { backgroundColor: 'transparent' },
+                  }
+                : null),
+            }}
           />
         </Stack>
       </SafeAreaProvider>

@@ -7,7 +7,7 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
@@ -22,6 +22,7 @@ import { useCategoriesStore } from '../src/features/categories/categoriesStore';
 import { useLedgerStore } from '../src/features/ledger/ledgerStore';
 import { useSettingsStore } from '../src/features/settings/settingsStore';
 import type {
+  DetailMorph,
   NumberRoll,
   PageTransition,
   RecordSuccessAnimation,
@@ -89,8 +90,10 @@ function OptionChips<T extends string>({
 /** 手写开关：52×30 胶囊 + 白钮。RN Switch 在各机型色差大，原型里是琥珀渐变。 */
 function Toggle({ on, onPress, theme }: { on: boolean; onPress: () => void; theme: ThemeColors }) {
   return (
-    <Pressable
+    <PressScale
       onPress={onPress}
+      pressedScale={0.94}
+      haptic="light"
       accessibilityRole="switch"
       accessibilityState={{ checked: on }}
       style={[
@@ -101,7 +104,7 @@ function Toggle({ on, onPress, theme }: { on: boolean; onPress: () => void; them
       ]}
     >
       <View style={[styles.knob, on ? styles.knobOn : styles.knobOff]} />
-    </Pressable>
+    </PressScale>
   );
 }
 
@@ -279,6 +282,8 @@ export default function Settings() {
   const setRecordSuccessAnimation = useSettingsStore((s) => s.setRecordSuccessAnimation);
   const pageTransition = useSettingsStore((s) => s.pageTransition);
   const setPageTransition = useSettingsStore((s) => s.setPageTransition);
+  const detailMorph = useSettingsStore((s) => s.detailMorph);
+  const setDetailMorph = useSettingsStore((s) => s.setDetailMorph);
   const numberRoll = useSettingsStore((s) => s.numberRoll);
   const setNumberRoll = useSettingsStore((s) => s.setNumberRoll);
   const displayToggles = useSettingsStore((s) => s.displayToggles);
@@ -651,6 +656,15 @@ export default function Settings() {
             value={pageTransition}
             onChange={setPageTransition}
             labels={{ slide: '左右滑动', shared: '共享元素', card: '上滑' }}
+            theme={theme}
+            first={false}
+          />
+          <ExpandRow<DetailMorph>
+            label="详情展开"
+            options={['expand', 'card']}
+            value={detailMorph}
+            onChange={setDetailMorph}
+            labels={{ expand: '直接膨胀', card: '摘要卡' }}
             theme={theme}
             first={false}
           />
