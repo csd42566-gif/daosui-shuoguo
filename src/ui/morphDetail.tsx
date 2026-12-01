@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 流水行 → 详情卡的同体形变（决策 34「共享元素」档的第二版实现）。
  *
  * 第一版实现在 `flyIcon.tsx`（已删除）：只把图标飞过去、卡片还是整页转场，视觉上是
@@ -32,6 +32,8 @@ import { CategoryIcon } from './categoryIcon';
 import { RADIUS, useTheme } from './theme';
 import type { MorphRect } from '../core/ui/morph';
 import {
+  CARD_CLOSE_SPRING,
+  CARD_OPEN_SPRING,
   DETAIL_HEAD_HEIGHT,
   DETAIL_MARGIN,
   DETAIL_META_EXTRA,
@@ -44,7 +46,13 @@ import {
 /** 矩形类型只有 core 一份定义，这里 re-export，避免两处形状分叉。 */
 export type { MorphRect };
 
-const DURATION = 300;
+/**
+ * 展开 / 收回都走弹簧（参数在 `src/core/ui/cardGeometry.ts`，带阻尼比与过冲单测）。
+ * 之前是 300ms 的 timing：几何一步到位、没有任何「顶过头」的余量，看起来像被硬贴上去的。
+ * 弹簧的过冲会反映到 left/top/width/height 上，所以这几个插值保持默认的 extend——
+ * 那一点点超出正是回弹；而透明度 / 圆角 / 内边距一律 clamp，避免越界后出现负透明度或圆角反向收。
+ */
+const SPRING_STOP_THRESHOLD = 0.5;
 /** 交接淡出：让明细页先长起来再撤这一层，太短会露出列表，太长会看到两层叠影。 */
 const HANDOFF_FADE = 160;
 
@@ -106,10 +114,12 @@ export function MorphDetailHost({ topInset }: { topInset: number }): React.React
   /** 反向收回：同一进度值倒着跑，位置 / 尺寸 / 圆角同时回到那一行。 */
   const close = () => {
     setSettled(false);
-    Animated.timing(anim, {
+    Animated.spring(anim, {
       toValue: 0,
-      duration: DURATION - 60,
-      easing: Easing.bezier(0.4, 0, 0.6, 1),
+      ...CARD_CLOSE_SPRING,
+      overshootClamping: false,
+      restDisplacementThreshold: 0.001,
+      restSpeedThreshold: SPRING_STOP_THRESHOLD,
       useNativeDriver: false,
     }).start(({ finished }) => {
       if (finished) setPayload(null);
@@ -122,10 +132,12 @@ export function MorphDetailHost({ topInset }: { topInset: number }): React.React
     setHandingOff(false);
     handoff.setValue(1);
     anim.setValue(0);
-    Animated.timing(anim, {
+    Animated.spring(anim, {
       toValue: 1,
-      duration: DURATION,
-      easing: Easing.bezier(0.22, 0.9, 0.24, 1),
+      ...CARD_OPEN_SPRING,
+      overshootClamping: false,
+      restDisplacementThreshold: 0.001,
+      restSpeedThreshold: SPRING_STOP_THRESHOLD,
       useNativeDriver: false,
     }).start(({ finished }) => {
       if (finished) setSettled(true);
@@ -197,11 +209,20 @@ export function MorphDetailHost({ topInset }: { topInset: number }): React.React
     borderRadius: anim.interpolate({
       inputRange: [0, 1],
       outputRange: [RADIUS.row, RADIUS.card],
+      extrapolate: 'clamp',
     }),
     /* 内边距挂在卡片上，卡片内的点击层用绝对定位铺满（绝对定位不受父级 padding 约束），
        所以「点整张卡进明细」的命中区能盖到内边距，而不是只有内容盒可点。 */
-    paddingHorizontal: anim.interpolate({ inputRange: [0, 1], outputRange: [0, DETAIL_PADDING_V] }),
-    paddingVertical: anim.interpolate({ inputRange: [0, 1], outputRange: [0, DETAIL_PADDING_V] }),
+    paddingHorizontal: anim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [0, DETAIL_PADDING_V],
+      extrapolate: 'clamp',
+    }),
+    paddingVertical: anim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [0, DETAIL_PADDING_V],
+      extrapolate: 'clamp',
+    }),
   };
 
   /** 行内容先退、详情内容后进，两者交叉不超过半程，避免同时叠字。 */
@@ -223,7 +244,7 @@ export function MorphDetailHost({ topInset }: { topInset: number }): React.React
           StyleSheet.absoluteFill,
           {
             backgroundColor: 'rgba(26,20,8,0.22)',
-            opacity: anim.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }),
+            opacity: anim.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }),
           },
         ]}
       >

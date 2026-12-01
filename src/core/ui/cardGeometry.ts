@@ -38,3 +38,40 @@ export function detailCardHeight(lineCount: number): number {
   const meta = lineCount > 0 ? DETAIL_META_EXTRA + lineCount * DETAIL_META_LINE : 0;
   return DETAIL_PADDING_V * 2 + DETAIL_HEAD_HEIGHT + meta;
 }
+
+export interface CardSpring {
+  damping: number;
+  stiffness: number;
+  mass: number;
+}
+
+/**
+ * 展开弹簧：ζ≈0.78，过冲约 2%。
+ * 卡片撑到终点时会轻微「顶过头再落回来」，这是「有质量」的来源；ζ 超过 1 就没有这一下，
+ * 读起来像被硬塞进终点。
+ */
+export const CARD_OPEN_SPRING: CardSpring = { damping: 22, stiffness: 220, mass: 0.9 };
+
+/**
+ * 收回弹簧：比展开更闷（ζ≈0.88）。
+ * 收回是「撤掉」，让它别在屏幕中间来回晃——过冲压到 1% 以内，但仍然是弹簧收尾而不是线性停住。
+ */
+export const CARD_CLOSE_SPRING: CardSpring = { damping: 26, stiffness: 260, mass: 0.85 };
+
+/** 阻尼比 ζ = c / (2·√(k·m))；1 为临界阻尼。 */
+export function springDampingRatio(spring: CardSpring): number {
+  const { damping, stiffness, mass } = spring;
+  if (stiffness <= 0 || mass <= 0) return Number.POSITIVE_INFINITY;
+  return damping / (2 * Math.sqrt(stiffness * mass));
+}
+
+/** 阶跃响应的最大过冲比例（0..1）；ζ ≥ 1 时为 0。 */
+export function springOvershoot(spring: CardSpring): number {
+  const zeta = springDampingRatio(spring);
+  if (!Number.isFinite(zeta) || zeta >= 1) return 0;
+  return Math.exp((-Math.PI * zeta) / Math.sqrt(1 - zeta * zeta));
+}
+
+export function cardSpringFor(phase: 'open' | 'close'): CardSpring {
+  return phase === 'open' ? CARD_OPEN_SPRING : CARD_CLOSE_SPRING;
+}
